@@ -154,7 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var usageItems: [NSMenuItem] = []
     private var hotspotItem: NSMenuItem!
-    private var healthItem: NSMenuItem!
+    private var controlsItem: NSMenuItem!
+    private var healthCheckbox: NSButton!
 
     /// macOS marks iPhone Personal Hotspot (Wi-Fi or USB) as an "expensive" connection.
     private let pathMonitor = NWPathMonitor()
@@ -163,15 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let barFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     private let unitFont = NSFont.systemFont(ofSize: 9, weight: .medium)
 
-    /// Width of the widest possible title ("↑999KB/s"), so the item never changes size.
+    /// Just wide enough for the widest possible title ("↓999MB/s"), so the item never changes size.
     private lazy var fixedWidth: CGFloat = {
-        let widest = ["↓999KB/s", "↑999KB/s", "↓9.9MB/s", "↓999MB/s"].map { sample -> CGFloat in
+        let widest = ["↓999KB/s", "↑999KB/s", "↓999MB/s"].map { sample -> CGFloat in
             let digits = String(sample.dropLast(4)), unit = String(sample.suffix(4))
             let s = NSMutableAttributedString(string: digits, attributes: [.font: barFont])
             s.append(NSAttributedString(string: unit, attributes: [.font: unitFont]))
             return s.size().width
         }.max() ?? 70
-        return ceil(widest) + 10
+        return ceil(widest) + 4
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -207,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isUp = up > down
         let (number, unit) = compactSpeed(isUp ? up : down)
         let para = NSMutableParagraphStyle()
-        para.alignment = .center
+        para.alignment = .left        // arrow stays put; any spare room is on the right
         let title = NSMutableAttributedString(
             string: (isUp ? "↑" : "↓") + number, attributes: [.font: barFont, .paragraphStyle: para])
         title.append(NSAttributedString(
@@ -280,13 +281,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(hotspotItem)
 
         menu.addItem(.separator())
-        healthItem = NSMenuItem(title: "Mac Health Alerts", action: #selector(toggleMacHealth), keyEquivalent: "")
-        healthItem.target = self
-        menu.addItem(healthItem)
+        // One row: [✓ Mac Health Alerts]            [Reset Usage…]
+        healthCheckbox = NSButton(checkboxWithTitle: "Mac Health Alerts", target: self,
+                                  action: #selector(healthCheckboxClicked))
+        healthCheckbox.font = barFont
+        let resetButton = NSButton(title: "", target: self, action: #selector(resetClicked))
+        resetButton.isBordered = false
+        resetButton.attributedTitle = NSAttributedString(string: "Reset Usage…", attributes: [
+            .font: barFont, .foregroundColor: NSColor.controlAccentColor])
 
-        let reset = NSMenuItem(title: "Reset Usage Data…", action: #selector(resetUsage), keyEquivalent: "")
-        reset.target = self
-        menu.addItem(reset)
+        let row = NSStackView(views: [healthCheckbox, NSView(), resetButton])
+        row.orientation = .horizontal
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 12)
+        row.frame = NSRect(x: 0, y: 0, width: 310, height: 26)
+        row.autoresizingMask = [.width]
+        controlsItem = NSMenuItem()
+        controlsItem.view = row
+        menu.addItem(controlsItem)
     }
 
     private func usageLine(_ label: String, _ v: (Double, Double)) -> NSAttributedString {
@@ -329,8 +340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (item, row) in zip(usageItems, rows) {
             item.attributedTitle = usageLine(row.0, row.1)
         }
-        healthItem.isHidden = !FileManager.default.fileExists(atPath: macHealthPlist)
-        healthItem.state = isMacHealthRunning ? .on : .off
+        healthCheckbox.isHidden = !FileManager.default.fileExists(atPath: macHealthPlist)
+        healthCheckbox.state = isMacHealthRunning ? .on : .off
         hotspotItem.isHidden = !isHotspot
         if isHotspot {
             hotspotItem.attributedTitle = usageLine("Hotspot", store.thisMonth(hotspotOnly: true))
@@ -365,7 +376,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         p.waitUntilExit()
     }
 
-    @objc private func toggleMacHealth() {
+    @objc private func healthCheckboxClicked() {
+        menu.cancelTracking()
+        toggleMacHealth()
+    }
+
+    @objc private func resetClicked() {
+        menu.cancelTracking()
+        DispatchQueue.main.async { self.resetUsage() }   // show the alert after the menu has closed
+    }
+
+    private func toggleMacHealth() {
         let domain = "gui/\(getuid())"
         if isMacHealthRunning {
             launchctl(["disable", "\(domain)/\(macHealthLabel)"])
@@ -378,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.refreshMenu() }
     }
 
-    @objc private func resetUsage() {
+    private func resetUsage() {
         let alert = NSAlert()
         alert.messageText = "Reset all usage data?"
         alert.informativeText = "This clears every saved daily total. It can't be undone."
