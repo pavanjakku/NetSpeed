@@ -182,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var usageItems: [NSMenuItem] = []
     private var hotspotItem: NSMenuItem!
+    private var healthItem: NSMenuItem!
 
     /// macOS marks iPhone Personal Hotspot (Wi-Fi or USB) as an "expensive" connection.
     private let pathMonitor = NWPathMonitor()
@@ -295,6 +296,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(hotspotItem)
 
         menu.addItem(.separator())
+        healthItem = NSMenuItem(title: "Mac Health", action: #selector(toggleMacHealth), keyEquivalent: "")
+        healthItem.target = self
+        menu.addItem(healthItem)
+
         let reset = NSMenuItem(title: "Reset Usage Data…", action: #selector(resetUsage), keyEquivalent: "")
         reset.target = self
         menu.addItem(reset)
@@ -340,6 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (item, row) in zip(usageItems, rows) {
             item.attributedTitle = usageLine(row.0, row.1)
         }
+        healthItem.isHidden = !FileManager.default.fileExists(atPath: macHealthPlist)
+        healthItem.state = isMacHealthRunning ? .on : .off
         hotspotItem.isHidden = !isHotspot
         if isHotspot {
             hotspotItem.attributedTitle = usageLine("Hotspot", store.thisMonth(hotspotOnly: true))
@@ -353,6 +360,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         isMenuOpen = false
+    }
+
+    // MARK: Mac Health on/off switch (separate project in ~/Claude Projects/MacHealth)
+
+    private let macHealthLabel = "local.machealth.menubar"
+    private var macHealthPlist: String {
+        NSHomeDirectory() + "/Library/LaunchAgents/\(macHealthLabel).plist"
+    }
+    private var isMacHealthRunning: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: macHealthLabel).isEmpty
+    }
+
+    private func launchctl(_ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = args
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+    }
+
+    @objc private func toggleMacHealth() {
+        let domain = "gui/\(getuid())"
+        if isMacHealthRunning {
+            launchctl(["disable", "\(domain)/\(macHealthLabel)"])
+            launchctl(["bootout", "\(domain)/\(macHealthLabel)"])
+        } else {
+            launchctl(["enable", "\(domain)/\(macHealthLabel)"])
+            launchctl(["bootstrap", domain, macHealthPlist])   // fails harmlessly if already loaded
+            launchctl(["kickstart", "\(domain)/\(macHealthLabel)"])
+        }
     }
 
     @objc private func resetUsage() {
