@@ -1,0 +1,29 @@
+# NetSpeed
+
+A tiny menu bar network meter for macOS, built only with Apple's own frameworks (no third-party code).
+
+- Menu bar: one value like `↓10KB/s`, whichever direction is busier, updated every 2 seconds
+- Click: data used Today and This Month; a Hotspot row appears while on iPhone Personal Hotspot
+- Keeps only the last 31 days of usage; older days are deleted automatically
+- Runs as a background service (LaunchAgent), not an app: starts at login, restarts itself
+
+## Files
+
+| File | What it is |
+|---|---|
+| `main.swift` | All the code |
+| `Info.plist` | App bundle settings (no Dock icon) |
+| `build.sh` | Builds and (re)installs the service |
+| `uninstall.sh` | Removes it (`--data` also deletes usage history) |
+
+## Commands
+
+```bash
+./build.sh            # rebuild + restart after editing main.swift
+./uninstall.sh        # remove the service
+./uninstall.sh --data # remove it and its usage history
+```
+
+Installed copy: `~/Library/Application Support/NetSpeed/NetSpeed.app`
+Service: `~/Library/LaunchAgents/local.netspeed.menubar.plist`
+Usage data: `defaults read local.netspeed.menubar`

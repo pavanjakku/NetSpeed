@@ -1,0 +1,382 @@
+// NetSpeed — a tiny menu bar network monitor built only with Apple frameworks.
+// Shows live download/upload speed on one line; click it for data usage totals.
+
+import Cocoa
+import Network
+
+// MARK: - Reading interface byte counters
+
+struct Counters {
+    var down: UInt64
+    var up: UInt64
+}
+
+/// Sums 64-bit byte counters of physical network interfaces (en0 Wi-Fi, Ethernet, USB tethering…).
+/// Loopback, VPN tunnels (utun) and AirDrop/Continuity links (awdl, llw) are skipped,
+/// so traffic isn't double-counted and iPhone Mirroring doesn't inflate the numbers.
+func readCounters() -> [String: Counters]? {
+    var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+    var len = 0
+    guard sysctl(&mib, UInt32(mib.count), nil, &len, nil, 0) == 0, len > 0 else { return nil }
+    var buf = [UInt8](repeating: 0, count: len)
+    guard sysctl(&mib, UInt32(mib.count), &buf, &len, nil, 0) == 0 else { return nil }
+
+    var result: [String: Counters] = [:]
+    buf.withUnsafeBytes { raw in
+        var offset = 0
+        while offset + MemoryLayout<if_msghdr>.size <= len {
+            let hdr = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
+            let msgLen = Int(hdr.ifm_msglen)
+            if msgLen == 0 { break }
+            if Int32(hdr.ifm_type) == RTM_IFINFO2,
+               offset + MemoryLayout<if_msghdr2>.size <= len {
+                let m2 = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                var nameBuf = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
+                if let p = if_indextoname(UInt32(m2.ifm_index), &nameBuf) {
+                    let name = String(cString: p)
+                    if name.hasPrefix("en") {
+                        result[name] = Counters(down: m2.ifm_data.ifi_ibytes,
+                                                up: m2.ifm_data.ifi_obytes)
+                    }
+                }
+            }
+            offset += msgLen
+        }
+    }
+    return result
+}
+
+/// Bytes moved between two readings of one counter. macOS may hand apps 32-bit counters
+/// that wrap at 4 GB, so a drop below 2^32 is treated as a wrap, not a reset.
+func counterDelta(_ prev: UInt64, _ cur: UInt64) -> UInt64 {
+    if cur >= prev { return cur - prev }
+    let wrap: UInt64 = 1 << 32
+    if prev < wrap && cur < wrap { return cur + wrap - prev }
+    return 0   // interface was reset
+}
+
+/// Total bytes moved across all interfaces between two snapshots.
+func totalDelta(_ prev: [String: Counters], _ cur: [String: Counters]) -> (down: Double, up: Double) {
+    var d: UInt64 = 0, u: UInt64 = 0
+    for (name, c) in cur {
+        guard let p = prev[name] else { continue }   // new interface: start counting next tick
+        d &+= counterDelta(p.down, c.down)
+        u &+= counterDelta(p.up, c.up)
+    }
+    return (Double(d), Double(u))
+}
+
+// MARK: - Formatting
+
+/// Fixed-width speed text so the menu bar item doesn't jiggle, e.g. " 18 KB/s", "1.2 MB/s".
+func formatSpeed(_ bytesPerSecond: Double) -> String {
+    var value = max(0, bytesPerSecond) / 1000
+    var unit = "KB"
+    for next in ["MB", "GB"] where value >= 999.5 {
+        value /= 1000
+        unit = next
+    }
+    let number = value < 9.95 ? String(format: "%.1f", value) : String(format: "%.0f", value)
+    return String(repeating: " ", count: max(0, 3 - number.count)) + number + " " + unit + "/s"
+}
+
+func formatBytes(_ bytes: Double) -> String {
+    let f = ByteCountFormatter()
+    f.countStyle = .file
+    f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+    return f.string(fromByteCount: Int64(bytes))
+}
+
+// MARK: - Usage storage (per day, kept in UserDefaults)
+
+final class UsageStore {
+    private let key = "dailyUsage"            // ["yyyy-MM-dd": [down, up]]
+    private let hotspotKey = "dailyHotspotUsage"   // same shape, only traffic while on iPhone hotspot
+    private(set) var daily: [String: [Double]]
+    private(set) var hotspotDaily: [String: [Double]]
+    private let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    init() {
+        daily = UserDefaults.standard.dictionary(forKey: key) as? [String: [Double]] ?? [:]
+        hotspotDaily = UserDefaults.standard.dictionary(forKey: hotspotKey) as? [String: [Double]] ?? [:]
+        save()   // drops anything older than one month straight away
+    }
+
+    func dayKey(_ date: Date) -> String { dayFormatter.string(from: date) }
+
+    func add(down: Double, up: Double, hotspot: Bool, on date: Date = Date()) {
+        let k = dayKey(date)
+        var v = daily[k] ?? [0, 0]
+        v[0] += down
+        v[1] += up
+        daily[k] = v
+        if hotspot {
+            var h = hotspotDaily[k] ?? [0, 0]
+            h[0] += down
+            h[1] += up
+            hotspotDaily[k] = h
+        }
+    }
+
+    func total(forDaysBack days: Int, from date: Date = Date()) -> (Double, Double) {
+        var d = 0.0, u = 0.0
+        let cal = Calendar.current
+        for i in 0..<days {
+            guard let day = cal.date(byAdding: .day, value: -i, to: date),
+                  let v = daily[dayKey(day)] else { continue }
+            d += v[0]; u += v[1]
+        }
+        return (d, u)
+    }
+
+    func day(_ offset: Int) -> (Double, Double) {
+        guard let day = Calendar.current.date(byAdding: .day, value: -offset, to: Date()),
+              let v = daily[dayKey(day)] else { return (0, 0) }
+        return (v[0], v[1])
+    }
+
+    func thisMonth(hotspotOnly: Bool = false) -> (Double, Double) {
+        let prefix = String(dayKey(Date()).prefix(7))   // "yyyy-MM"
+        var d = 0.0, u = 0.0
+        for (k, v) in (hotspotOnly ? hotspotDaily : daily) where k.hasPrefix(prefix) { d += v[0]; u += v[1] }
+        return (d, u)
+    }
+
+    /// Keeps only the last 31 days (always covers the whole current month); deletes older days.
+    func pruneOld(now: Date = Date()) {
+        guard let cutoffDate = Calendar.current.date(byAdding: .day, value: -31, to: now) else { return }
+        let cutoff = dayKey(cutoffDate)        // "yyyy-MM-dd" strings sort by date
+        daily = daily.filter { $0.key >= cutoff }
+        hotspotDaily = hotspotDaily.filter { $0.key >= cutoff }
+    }
+
+    func save() {
+        pruneOld()
+        UserDefaults.standard.set(daily, forKey: key)
+        UserDefaults.standard.set(hotspotDaily, forKey: hotspotKey)
+    }
+
+    func reset() {
+        daily = [:]
+        hotspotDaily = [:]
+        save()
+    }
+}
+
+// MARK: - App
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var statusItem: NSStatusItem!
+    private let store = UsageStore()
+    private var last: [String: Counters]?
+    private var lastTime = Date()
+    private var sessionDown = 0.0
+    private var sessionUp = 0.0
+    private var ticks = 0
+
+    private let menu = NSMenu()
+    private var usageItems: [NSMenuItem] = []
+    private var hotspotItem: NSMenuItem!
+
+    /// macOS marks iPhone Personal Hotspot (Wi-Fi or USB) as an "expensive" connection.
+    private let pathMonitor = NWPathMonitor()
+    private var isHotspot = false
+
+    private let barFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    private let unitFont = NSFont.systemFont(ofSize: 9, weight: .medium)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        setTitle(down: 0, up: 0)
+
+        buildMenu()
+        statusItem.menu = menu
+
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async {
+                self?.isHotspot = path.status == .satisfied && path.isExpensive
+                if self?.isMenuOpen == true { self?.refreshMenu() }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "netspeed.path"))
+
+        last = readCounters()
+        lastTime = Date()
+        let timer = Timer(timeInterval: 2.0, target: self, selector: #selector(tick),
+                          userInfo: nil, repeats: true)
+        RunLoop.main.add(timer, forMode: .common)   // keeps updating while the menu is open
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        store.save()
+    }
+
+    /// Shows one value like "↓10KB/s": whichever direction is busier right now,
+    /// with the unit in a smaller font.
+    private func setTitle(down: Double, up: Double) {
+        let isUp = up > down
+        let (number, unit) = compactSpeed(isUp ? up : down)
+        let title = NSMutableAttributedString(
+            string: (isUp ? "↑" : "↓") + number, attributes: [.font: barFont])
+        title.append(NSAttributedString(
+            string: unit, attributes: [.font: unitFont, .baselineOffset: 0]))
+        statusItem.button?.attributedTitle = title
+    }
+
+    /// "10" + "KB/s", "1.2" + "MB/s", "250" + "MB/s".
+    private func compactSpeed(_ bytesPerSecond: Double) -> (String, String) {
+        var value = max(0, bytesPerSecond) / 1000
+        var unit = "KB/s"
+        for next in ["MB/s", "GB/s"] where value >= 999.5 {
+            value /= 1000
+            unit = next
+        }
+        let number = (unit != "KB/s" && value < 9.95)
+            ? String(format: "%.1f", value)
+            : String(format: "%.0f", value)
+        return (number, unit)
+    }
+
+    @objc private func tick() {
+        let now = Date()
+        guard let current = readCounters() else { return }
+        defer { last = current; lastTime = now }
+        guard let prev = last else { return }
+
+        let elapsed = max(now.timeIntervalSince(lastTime), 0.001)
+        let (dDown, dUp) = totalDelta(prev, current)
+
+        // Always count the bytes, even after sleep or a long pause (Power Nap, iCloud sync…).
+        store.add(down: dDown, up: dUp, hotspot: isHotspot, on: now)
+        sessionDown += dDown
+        sessionUp += dUp
+
+        // After a long gap, an average speed would be meaningless, so show 0 for that tick.
+        if elapsed < 10 {
+            setTitle(down: dDown / elapsed, up: dUp / elapsed)
+        } else {
+            setTitle(down: 0, up: 0)
+        }
+
+        if menu.highlightedItem != nil || isMenuOpen { refreshMenu() }
+        ticks += 1
+        if ticks % 15 == 0 { store.save() }   // every ~30 s
+    }
+
+    // MARK: Menu
+
+    private var isMenuOpen = false
+
+    private func buildMenu() {
+        menu.delegate = self
+        menu.autoenablesItems = false
+
+        let header = NSMenuItem(title: "Network Usage", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        header.attributedTitle = NSAttributedString(
+            string: "Network Usage", attributes: [.font: barFont, .foregroundColor: NSColor.secondaryLabelColor])
+        menu.addItem(header)
+
+        for _ in 0..<2 {
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.isEnabled = true
+            menu.addItem(item)
+            usageItems.append(item)
+        }
+
+        hotspotItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        hotspotItem.isEnabled = true
+        hotspotItem.isHidden = true
+        menu.addItem(hotspotItem)
+
+        menu.addItem(.separator())
+        let reset = NSMenuItem(title: "Reset Usage Data…", action: #selector(resetUsage), keyEquivalent: "")
+        reset.target = self
+        menu.addItem(reset)
+    }
+
+    private func usageLine(_ label: String, _ v: (Double, Double)) -> NSAttributedString {
+        // Same look as the menu bar item: 13 pt digits with a small 9 pt unit, no gap ("↓1.2GB").
+        let para = NSMutableParagraphStyle()
+        para.tabStops = [NSTextTab(textAlignment: .left, location: 90),
+                         NSTextTab(textAlignment: .left, location: 160),
+                         NSTextTab(textAlignment: .left, location: 230)]
+        let line = NSMutableAttributedString(
+            string: label, attributes: [.font: barFont, .paragraphStyle: para])
+        for (arrow, bytes) in [("↓", v.0), ("↑", v.1), ("Σ", v.0 + v.1)] {
+            let (number, unit) = compactBytes(bytes)
+            line.append(NSAttributedString(string: "\t\(arrow)\(number)",
+                                           attributes: [.font: barFont, .paragraphStyle: para]))
+            line.append(NSAttributedString(string: unit,
+                                           attributes: [.font: unitFont, .paragraphStyle: para]))
+        }
+        return line
+    }
+
+    /// "850" + "MB", "1.2" + "GB", "42" + "GB" — same number style as the speed.
+    private func compactBytes(_ bytes: Double) -> (String, String) {
+        var value = max(0, bytes) / 1000
+        var unit = "KB"
+        for next in ["MB", "GB", "TB"] where value >= 999.5 {
+            value /= 1000
+            unit = next
+        }
+        let number = (unit != "KB" && value < 9.95)
+            ? String(format: "%.1f", value)
+            : String(format: "%.0f", value)
+        return (number, unit)
+    }
+
+    private func refreshMenu() {
+        let rows: [(String, (Double, Double))] = [
+            ("Today", store.day(0)),
+            ("This Month", store.thisMonth()),
+        ]
+        for (item, row) in zip(usageItems, rows) {
+            item.attributedTitle = usageLine(row.0, row.1)
+        }
+        hotspotItem.isHidden = !isHotspot
+        if isHotspot {
+            hotspotItem.attributedTitle = usageLine("Hotspot", store.thisMonth(hotspotOnly: true))
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        isMenuOpen = true
+        refreshMenu()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        isMenuOpen = false
+    }
+
+    @objc private func resetUsage() {
+        let alert = NSAlert()
+        alert.messageText = "Reset all usage data?"
+        alert.informativeText = "This clears every saved daily total. It can't be undone."
+        alert.addButton(withTitle: "Reset")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.reset()
+            sessionDown = 0
+            sessionUp = 0
+        }
+    }
+}
+
+signal(SIGTERM, SIG_IGN)
+let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+termSource.setEventHandler { NSApp.terminate(nil) }   // launchd stop/logout: save totals first
+termSource.resume()
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)   // menu bar only: no Dock icon, no app menu
+app.run()
