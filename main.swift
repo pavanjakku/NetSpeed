@@ -288,7 +288,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let resetButton = NSButton(title: "", target: self, action: #selector(resetClicked))
         resetButton.isBordered = false
         resetButton.attributedTitle = NSAttributedString(string: "Reset Usage…", attributes: [
-            .font: barFont, .foregroundColor: NSColor.controlAccentColor])
+            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .foregroundColor: NSColor.labelColor])   // white in dark mode, black in light mode
 
         let row = NSStackView(views: [healthCheckbox, NSView(), resetButton])
         row.orientation = .horizontal
