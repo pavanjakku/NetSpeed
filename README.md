@@ -32,6 +32,10 @@ A tiny menu bar network meter for macOS, built only with Apple's own frameworks 
 ./uninstall.sh --data # remove it and its usage history
 ```
 
-Installed copy: `~/Library/Application Support/NetSpeed/NetSpeed.app`
+Installed copy: `~/Library/Application Support/NetSpeed.noindex/NetSpeed.app` (`.noindex` keeps it out of Spotlight, like a system component)
 Service: `~/Library/LaunchAgents/local.netspeed.menubar.plist`
 Usage data: `defaults read local.netspeed.menubar`
+
+## Signing
+
+Built with the self-signed **Claude Projects Code Signing** certificate (login keychain), so the app's identity stays the same across rebuilds and macOS keeps its permissions. Without the certificate, `build.sh` falls back to ad-hoc signing.

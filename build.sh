@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 LABEL=local.netspeed.menubar
-DEST="$HOME/Library/Application Support/NetSpeed"
+DEST="$HOME/Library/Application Support/NetSpeed.noindex"   # .noindex: Spotlight skips it
 APP="$DEST/NetSpeed.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 UID_NUM=$(id -u)
@@ -16,8 +16,17 @@ UID_NUM=$(id -u)
 rm -rf build
 mkdir -p build/NetSpeed.app/Contents/MacOS
 cp Info.plist build/NetSpeed.app/Contents/Info.plist
+mkdir -p build/NetSpeed.app/Contents/Resources
+cp AppIcon.icns build/NetSpeed.app/Contents/Resources/AppIcon.icns
 swiftc -O -swift-version 5 main.swift -o build/NetSpeed.app/Contents/MacOS/NetSpeed
-codesign --force --sign - build/NetSpeed.app
+# Sign with the fixed "Claude Projects Code Signing" certificate (in the login keychain) so the
+# identity stays the same across rebuilds and macOS keeps permissions. Falls back to ad-hoc.
+IDENTITY="Claude Projects Code Signing"
+if security find-identity -p codesigning | grep -q "$IDENTITY"; then
+    codesign --force --sign "$IDENTITY" build/NetSpeed.app
+else
+    codesign --force --sign - build/NetSpeed.app
+fi
 
 # Stop any running copy (old app-style install or previous service)
 launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
@@ -25,6 +34,7 @@ pkill -x NetSpeed 2>/dev/null || true
 rm -rf "$HOME/Applications/NetSpeed.app"
 
 # Install
+rm -rf "$HOME/Library/Application Support/NetSpeed/NetSpeed.app"   # old location (was indexed by Spotlight)
 mkdir -p "$DEST" "$HOME/Library/LaunchAgents"
 rm -rf "$APP"
 cp -R build/NetSpeed.app "$APP"
