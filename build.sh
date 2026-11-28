@@ -53,4 +53,8 @@ cat > "$PLIST" <<EOF
 EOF
 
 launchctl bootstrap "gui/$UID_NUM" "$PLIST"
+
+
+# Clean up the temporary build copy
+rm -rf build
 echo "Installed and started $LABEL"
