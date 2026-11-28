@@ -6,7 +6,7 @@ A tiny menu bar network meter for macOS, built only with Apple's own frameworks 
 - Click: data used Today and This Month; a Hotspot row appears while on iPhone Personal Hotspot
 - Keeps only the last 31 days of usage; older days are deleted automatically
 - Runs as a background service (LaunchAgent), not an app: starts at login, restarts itself
-- Bottom row of the menu: **Mac Health Alerts** checkbox and **Reset Usage…**, side by side. The checkbox to turn the Mac Health project on or off (✓ = running; it stays hidden until something runs high)
+- Bottom row of the menu: **Mac Health Alerts** checkbox and **Reset Usage…**, side by side. The checkbox turns the Mac Health project on or off (✓ = running; it stays hidden until something runs high)
 
 ## Accuracy notes
 
