@@ -316,8 +316,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             string: label, attributes: [.font: barFont, .paragraphStyle: para])
         for (arrow, bytes) in [("↓", v.0), ("↑", v.1), ("Σ", v.0 + v.1)] {
             let (number, unit) = compactBytes(bytes)
-            line.append(NSAttributedString(string: "\t\(arrow)\(number)",
-                                           attributes: [.font: barFont, .paragraphStyle: para, .kern: unitGap]))
+            let num = NSMutableAttributedString(string: "\t\(arrow)\(number)",
+                                                attributes: [.font: barFont, .paragraphStyle: para])
+            num.addAttribute(.kern, value: unitGap, range: NSRange(location: num.length - 1, length: 1))   // gap before the unit only
+            line.append(num)
             line.append(NSAttributedString(string: unit,
                                            attributes: [.font: unitFont, .paragraphStyle: para]))
         }
