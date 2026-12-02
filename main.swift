@@ -161,14 +161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let pathMonitor = NWPathMonitor()
     private var isHotspot = false
 
-    private let barFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+    /// The menu bar's own font with its normal digits, exactly like the weather and clock.
+    private let barFont = NSFont.menuBarFont(ofSize: 0)
     private let unitFont = NSFont.systemFont(ofSize: 9, weight: .medium)
+    /// A little space between the number and the small unit ("↓10 KB/s").
+    private let unitGap: CGFloat = 2
 
     /// Just wide enough for the widest possible title ("↓999MB/s"), so the item never changes size.
     private lazy var fixedWidth: CGFloat = {
-        let widest = ["↓999KB/s", "↑999KB/s", "↓999MB/s"].map { sample -> CGFloat in
+        let widest = ["↓999KB/s", "↑999KB/s", "↓999MB/s", "↓888KB/s", "↑888MB/s"].map { sample -> CGFloat in
             let digits = String(sample.dropLast(4)), unit = String(sample.suffix(4))
             let s = NSMutableAttributedString(string: digits, attributes: [.font: barFont])
+            s.addAttribute(.kern, value: unitGap, range: NSRange(location: s.length - 1, length: 1))
             s.append(NSAttributedString(string: unit, attributes: [.font: unitFont]))
             return s.size().width
         }.max() ?? 70
@@ -211,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         para.alignment = .left        // arrow stays put; any spare room is on the right
         let title = NSMutableAttributedString(
             string: (isUp ? "↑" : "↓") + number, attributes: [.font: barFont, .paragraphStyle: para])
+        title.addAttribute(.kern, value: unitGap, range: NSRange(location: title.length - 1, length: 1))
         title.append(NSAttributedString(
             string: unit, attributes: [.font: unitFont, .paragraphStyle: para]))
         statusItem.button?.attributedTitle = title
@@ -302,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func usageLine(_ label: String, _ v: (Double, Double)) -> NSAttributedString {
-        // Same look as the menu bar item: 13 pt digits with a small 9 pt unit, no gap ("↓1.2GB").
+        // Same look as the menu bar item: 13 pt digits, a little space, then a small 9 pt unit ("↓1.2 GB").
         let para = NSMutableParagraphStyle()
         para.tabStops = [NSTextTab(textAlignment: .left, location: 90),
                          NSTextTab(textAlignment: .left, location: 160),
@@ -312,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (arrow, bytes) in [("↓", v.0), ("↑", v.1), ("Σ", v.0 + v.1)] {
             let (number, unit) = compactBytes(bytes)
             line.append(NSAttributedString(string: "\t\(arrow)\(number)",
-                                           attributes: [.font: barFont, .paragraphStyle: para]))
+                                           attributes: [.font: barFont, .paragraphStyle: para, .kern: unitGap]))
             line.append(NSAttributedString(string: unit,
                                            attributes: [.font: unitFont, .paragraphStyle: para]))
         }
