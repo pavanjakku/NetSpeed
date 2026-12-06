@@ -25,14 +25,10 @@ swiftc -O -swift-version 5 -target arm64-apple-macos$MIN main.swift -o build/Net
 swiftc -O -swift-version 5 -target x86_64-apple-macos$MIN main.swift -o build/NetSpeed-x86_64
 lipo -create build/NetSpeed-arm64 build/NetSpeed-x86_64 -output build/NetSpeed.app/Contents/MacOS/NetSpeed
 rm -f build/NetSpeed-arm64 build/NetSpeed-x86_64
-# Sign with the fixed "Claude Projects Code Signing" certificate (in the login keychain) so the
-# identity stays the same across rebuilds and macOS keeps permissions. Falls back to ad-hoc.
-IDENTITY="Claude Projects Code Signing"
-if security find-identity -p codesigning | grep -q "$IDENTITY"; then
-    codesign --force --sign "$IDENTITY" build/NetSpeed.app
-else
-    codesign --force --sign - build/NetSpeed.app
-fi
+# Sign with the "Claude Projects Code Signing" certificate, made on the first build if this Mac
+# doesn't have it yet (macOS asks once for your login password); see signing.sh.
+source ./signing.sh
+sign_app build/NetSpeed.app
 
 # Stop any running copy (old app-style install or previous service)
 launchctl bootout "gui/$UID_NUM/$LABEL" 2>/dev/null || true
