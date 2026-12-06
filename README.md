@@ -8,6 +8,62 @@ A tiny menu bar network meter for macOS, built only with Apple's own frameworks 
 - Runs as a background service (LaunchAgent), not an app: starts at login, restarts itself
 - Bottom row of the menu: **Mac Health Alerts** checkbox and **Reset Usage…**, side by side. The checkbox turns the Mac Health project on or off (✓ = running; it stays hidden until something runs high)
 
+## At a glance
+
+- **What it is:** a menu bar meter showing your live download or upload speed, whichever is busier.
+- **Data use:** click it for Today and This Month, plus a Hotspot row while on an iPhone's Personal Hotspot.
+- **Small and steady:** fixed width so nearby menu bar icons never jump; updates every 2 seconds; keeps only 31 days of history.
+- **Also:** its menu has the on/off switch for Mac Health.
+- Built only with Apple's frameworks, one source file, runs on Apple chip and Intel Macs.
+
+## Requirements
+
+- A Mac with **macOS 26 Tahoe or later**: Apple chip (M1 and newer) or Intel. One universal app runs on both.
+- Apple's free **Command Line Tools**, to build it (no full Xcode needed). Check with `xcode-select -p`; if that prints an error, install them with `xcode-select --install` and click Install.
+- Nothing else: no Homebrew, no third-party code. Everything is built from the source in this repository on your own Mac.
+
+## Install, step by step
+
+1. Open **Terminal** (Applications → Utilities → Terminal).
+2. Make sure the Command Line Tools are there (see Requirements):
+   ```bash
+   xcode-select -p || xcode-select --install
+   ```
+3. Download this project:
+   ```bash
+   git clone https://github.com/pavanjakku/NetSpeed.git
+   cd NetSpeed
+   ```
+   (No git? On this repository's GitHub page click **Code → Download ZIP**, double-click the zip, then `cd` into the unzipped folder.)
+4. Build and install it:
+   ```bash
+   ./build.sh
+   ```
+   This compiles `main.swift` for Apple chips and Intel, copies the app to `~/Library/Application Support/NetSpeed.noindex/`, and installs a background service (`~/Library/LaunchAgents/local.netspeed.menubar.plist`) that starts it now and at every login, and restarts it if it ever quits. It ends with `Installed and started local.netspeed.menubar`.
+5. Look at the right side of the menu bar: a speed like `↓10KB/s` appears. Click it for today's and this month's data use.
+
+That's it. There is no Dock icon and nothing in Applications or Launchpad: it runs like a built-in part of macOS.
+
+`./uninstall.sh --data` also deletes the saved usage history.
+
+### Update to a newer version
+
+```bash
+cd NetSpeed
+git pull
+./build.sh
+```
+
+### Remove it
+
+```bash
+./uninstall.sh
+```
+
+---
+
+**Everything below is the full detail: how each part behaves, why, and how it was tested.**
+
 ## Accuracy notes
 
 - Counts Wi-Fi, Ethernet and USB tethering (`en*`); skips VPN tunnels, AirDrop/iPhone Mirroring links and loopback
@@ -39,3 +95,7 @@ Usage data: `defaults read local.netspeed.menubar`
 ## Signing
 
 Built with the self-signed **Claude Projects Code Signing** certificate (login keychain), so the app's identity stays the same across rebuilds and macOS keeps its permissions. Without the certificate, `build.sh` falls back to ad-hoc signing.
+
+## Every Mac
+
+One universal app for Apple chips and Intel, macOS 26 Tahoe or later (`build.sh` builds both and joins them with `lipo`; `MIN` there must match `LSMinimumSystemVersion` in Info.plist).
