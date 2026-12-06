@@ -8,6 +8,11 @@ A tiny menu bar network meter for macOS, built only with Apple's own frameworks 
 - Runs as a background service (LaunchAgent), not an app: starts at login, restarts itself
 - Bottom row of the menu: **Mac Health Alerts** checkbox and **Reset Usage…**, side by side. The checkbox turns the Mac Health project on or off (✓ = running; it stays hidden until something runs high)
 
+<p align="center">
+  <img src="docs/menubar.png" width="56" alt="NetSpeed in the menu bar showing an upload speed of 39 KB/s"><br>
+  <em>In the menu bar: the busier direction, here uploading at 39 KB/s</em>
+</p>
+
 ## At a glance
 
 - **What it is:** a menu bar meter showing your live download or upload speed, whichever is busier.
@@ -101,3 +106,7 @@ Usage data: `defaults read local.netspeed.menubar`
 ## Every Mac
 
 One universal app for Apple chips and Intel, macOS 26 Tahoe or later (`build.sh` builds both and joins them with `lipo`; `MIN` there must match `LSMinimumSystemVersion` in Info.plist).
+
+## Licence
+
+MIT: free to use, change and share, keeping the copyright notice. See [LICENSE](LICENSE).
